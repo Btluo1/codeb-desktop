@@ -1,0 +1,26 @@
+# 依赖
+node_modules/
+
+# 构建产物（electron-builder 输出目录见 electron-builder.yml directories.output）
+dist/
+releases/
+downloads/
+*.exe
+*.dmg
+*.AppImage
+*.deb
+*.snap
+*.rpm
+*.blockmap
+
+# 日志与临时文件
+*.log
+*.tmp
+
+# 系统文件
+.DS_Store
+Thumbs.db
+
+# 编辑器
+.vscode/
+.idea/

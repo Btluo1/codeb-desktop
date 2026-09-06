@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+	<meta charset="UTF-8" />
+	<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'self';" />
+	<title>Codeb</title>
+	<link rel="icon" type="image/jpeg" href="logo.jpg" />
+	<link rel="apple-touch-icon" href="logo.jpg" />
+	<link rel="stylesheet" href="../../node_modules/@xterm/xterm/css/xterm.css" />
+	<link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+	<!-- 顶部导航 -->
+	<header id="nav" class="nav hidden">
+		<div class="nav-brand">
+			<img src="logo.jpg" alt="Codeb" class="nav-logo-img" />
+			<span>Codeb</span>
+		</div>
+		<nav class="nav-menu" id="navMenu"></nav>
+		<div class="nav-right">
+			<span id="navCredits" class="nav-credits hidden"></span>
+			<button class="btn-ghost" id="btnLogout">Log Out</button>
+		</div>
+	</header>
+
+	<!-- 登录视图（独立全屏，通过官网浏览器授权） -->
+	<section id="view-auth" class="view view-auth active">
+		<div class="auth-card">
+			<div class="auth-language-switch" id="authLanguageSwitch"></div>
+			<div class="auth-logo"><img src="logo.jpg" alt="Codeb" class="auth-logo-img" /></div>
+			<h1>Codeb</h1>
+			<p class="auth-sub">AI coding tools for all major Code platforms</p>
+			<div class="auth-form">
+				<button type="button" class="btn-primary btn-block" id="btnDesktopLogin">Login via Website</button>
+				<p id="authStatus" class="auth-status hidden"></p>
+			</div>
+			<p id="authError" class="auth-error hidden"></p>
+			<p class="auth-register-hint" id="authRegisterHint">No account? <a href="#" id="btnGoRegister">Register on website</a></p>
+		</div>
+	</section>
+
+	<!-- 主工作区：左面板 + 分隔条 + 右终端 -->
+	<main id="workspace" class="workspace hidden">
+		<!-- 左侧面板：操作按钮 / 数据 / 可视化 -->
+		<div id="leftPanel" class="left-panel">
+			<div id="panelContent" class="panel-content">
+				<!-- 仪表板（一键配置/启动已集成于此） -->
+				<section id="view-dashboard" class="view"></section>
+				<!-- 设置 -->
+				<section id="view-settings" class="view"></section>
+			</div>
+		</div>
+
+		<!-- 可拖拽分隔条 -->
+		<div id="splitter" class="splitter">
+			<div class="splitter-handle"></div>
+		</div>
+
+		<!-- 右侧终端（多标签页） -->
+		<div id="rightPanel" class="right-panel">
+			<div class="terminal-header">
+				<div id="termTabs" class="terminal-tabs"></div>
+				<button id="btnNewTerm" class="terminal-new-btn" title="New Terminal">+</button>
+			</div>
+			<div id="xtermHolder" class="terminal-holder"></div>
+		</div>
+
+		<!-- 文件浏览器分隔条 -->
+		<div id="splitter2" class="splitter splitter2 visible">
+			<div class="splitter-handle"></div>
+		</div>
+
+		<!-- 右侧文件浏览器面板 -->
+		<div id="fileExplorer" class="file-explorer">
+			<div class="file-explorer-header">
+				<span class="file-explorer-title" id="explorerTitle">EXPLORER</span>
+				<div class="file-explorer-actions">
+					<button id="btnExplorerRefresh" class="explorer-btn" title="Refresh">↻</button>
+					<button id="btnExplorerCollapse" class="explorer-btn" title="Collapse All">⊟</button>
+					<button id="btnExplorerToggle" class="explorer-btn" title="Hide Explorer">✕</button>
+				</div>
+			</div>
+			<div class="file-explorer-folder" id="explorerFolder">
+				<input type="text" id="explorerPath" placeholder="Select a folder..." readonly />
+				<button id="btnExplorerOpen" class="explorer-btn" title="Open Folder">📂</button>
+			</div>
+			<div class="file-explorer-tree" id="explorerTree">
+				<div class="explorer-empty">No folder selected</div>
+			</div>
+			<div class="file-explorer-preview" id="explorerPreview">
+				<div class="preview-header" id="previewHeader"></div>
+				<pre class="preview-content" id="previewContent"></pre>
+			</div>
+		</div>
+	</main>
+
+	<!-- Toast 容器 -->
+	<div id="toast" class="toast-container"></div>
+
+	<script src="../../node_modules/@xterm/xterm/lib/xterm.js"></script>
+	<script src="../../node_modules/@xterm/addon-fit/lib/addon-fit.js"></script>
+	<script src="../../node_modules/@xterm/addon-web-links/lib/addon-web-links.js"></script>
+	<script src="terminal.js"></script>
+	<script src="code-tools.js"></script>
+	<script src="i18n.js"></script>
+	<script src="app.js"></script>
+</body>
+</html>

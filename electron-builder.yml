@@ -1,0 +1,52 @@
+appId: com.detstcc.desktop
+productName: Codeb
+protocols:
+  - name: Codeb
+    schemes:
+      - codeb
+directories:
+  output: releases
+  buildResources: build
+files:
+  - src/**/*
+  - package.json
+  - node_modules/**/*
+  - "!node_modules/**/{CHANGELOG.md,README.md,readme.md,*.d.ts,*.map,*.ts}"
+  - "!node_modules/**/{test,tests,__tests__,docs,doc,examples}/**"
+extraMetadata:
+  main: src/main/index.js
+asarUnpack:
+  - node_modules/@xterm/**
+  - node_modules/node-pty/**
+extraResources:
+  - from: build/icon.png
+    to: icon.png
+  - from: build/icon.ico
+    to: icon.ico
+win:
+  target:
+    - nsis
+  icon: build/icon.ico
+  artifactName: ${productName}-${version}-${arch}.${ext}
+  signAndEditExecutable: false
+  forceCodeSigning: false
+mac:
+  target:
+    - dmg
+  category: public.app-category.developer-tools
+  icon: build/icon.png
+  artifactName: ${productName}-${version}-${arch}.${ext}
+linux:
+  target:
+    - AppImage
+    - deb
+  category: Development
+  icon: build/icon.png
+  artifactName: ${productName}-${version}-${arch}.${ext}
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  perMachine: false
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: Codeb
