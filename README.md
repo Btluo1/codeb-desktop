@@ -1,5 +1,7 @@
 # Codeb — PC 端桌面客户端
 
+**官网 / 下载**：<https://code.btluo.com/> （Windows / macOS / Linux 安装包，网页内直接下载）
+
 Codeb 的跨平台桌面客户端（Windows / macOS / Linux），基于 Electron 构建，配合 Codeb 后端服务使用：
 
 - **一键配置 20 种主流 AI 编程 CLI 工具** — 自动安装、API 密钥注入、模型设置、配置文件写入
@@ -150,7 +152,7 @@ npm run build:linux   # Linux AppImage + deb
 
 ## 与后端的关系
 
-本仓库仅包含桌面客户端。后端为独立的 Cloudflare Workers 服务，不包含在本仓库中。客户端默认连接官方服务 `https://code.btluo.com`，也可在「设置」中修改 API 地址指向自部署的后端实例。
+本仓库仅包含桌面客户端。后端为独立的 Cloudflare Workers 服务，不包含在本仓库中。客户端默认连接官方服务 [code.btluo.com](https://code.btluo.com/)，也可在「设置」中修改 API 地址指向自部署的后端实例。官网（注册账号 / 下载安装包）：https://code.btluo.com/
 
 客户端通过 `fetch` 调用后端 `/api/*` 接口，账号、密钥、余额、兑换码体系与 Web 端共用。
 登录认证通过 OAuth 接口（`/api/oauth/desktop-authorize` + `/api/oauth/desktop-token`）实现。
