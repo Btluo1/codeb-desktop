@@ -1,8 +1,0 @@
-version: 2.4.2
-files:
-  - url: Codeb-2.4.2-x64.exe
-    sha512: 2C+gM1ypwD1W8QLkB+3zVlJgK95KR3WXUgSW8K3wyFSxB+XFRPs0VmtvrvQ4TaCrnmRt60zS6sF7Of6f2C4PmA==
-    size: 89314141
-path: Codeb-2.4.2-x64.exe
-sha512: 2C+gM1ypwD1W8QLkB+3zVlJgK95KR3WXUgSW8K3wyFSxB+XFRPs0VmtvrvQ4TaCrnmRt60zS6sF7Of6f2C4PmA==
-releaseDate: '2026-09-07T19:21:51.552Z'
