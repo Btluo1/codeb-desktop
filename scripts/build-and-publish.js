@@ -21,6 +21,7 @@
  */
 
 const { execSync } = require('child_process');
+const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 
@@ -53,6 +54,17 @@ const PLATFORM_MAP = {
 	'.msi': 'windows',
 };
 
+/** 计算文件 SHA-256（流式，避免大文件一次性读入内存） */
+function sha256File(filePath) {
+	return new Promise((resolve, reject) => {
+		const hash = crypto.createHash('sha256');
+		fs.createReadStream(filePath)
+			.on('data', (d) => hash.update(d))
+			.on('end', () => resolve(hash.digest('hex')))
+			.on('error', reject);
+	});
+}
+
 /** 扫描 dist 目录收集产物 */
 function collectArtifacts() {
 	if (!fs.existsSync(DIST)) return [];
@@ -76,11 +88,18 @@ function collectArtifacts() {
 			size: stat.size,
 			sizeFormatted: formatSize(stat.size),
 			platform,
-			// 下载链接（本地阶段用相对路径，后续替换为实际 URL）
-			downloadUrl: `downloads/${VERSION}/${f}`,
 		});
 	}
 	return artifacts;
+}
+
+/** 收集 electron-updater 元数据（latest*.yml + *.blockmap），用于应用内自动更新 */
+function collectUpdaterMetadata() {
+	if (!fs.existsSync(DIST)) return [];
+	return fs
+		.readdirSync(DIST)
+		.filter((f) => /^latest.*\.yml$/i.test(f) || f.endsWith('.blockmap'))
+		.map((f) => ({ filename: f, path: path.join(DIST, f) }));
 }
 
 function formatSize(bytes) {
@@ -97,17 +116,14 @@ async function publishToBackend(artifacts) {
 		console.log('   设置方法：$env:ADMIN_TOKEN="你的JWT"; 然后加 --publish 参数');
 		return;
 	}
+	// 可选：MIN_VERSION=2.4.0 时，低于该版本的客户端将被强制更新
+	const minVersion = process.env.MIN_VERSION || '';
+	if (minVersion && !/^\d+\.\d+\.\d+$/.test(minVersion)) {
+		console.log('\n❌ MIN_VERSION 格式应为 x.y.z（如 2.4.0），当前值:', minVersion);
+		process.exit(1);
+	}
 
-	const releaseNotes = [
-		`v${VERSION} 版本更新`,
-		'- 模型列表跟随渠道可用性：仅显示当前中转渠道支持的模型',
-		'- 选中模型不可用时自动切换到第一个可用模型',
-		'- 每次进入仪表板自动刷新模型列表与余额',
-		'- 统一按量计费：全部模型按官方 API 定价 2 折扣费',
-		'- 左右分栏布局：左侧操作面板 + 右侧常驻终端',
-		'- 系统托盘后台运行 + 余额监控 + 自动更新检查',
-		'- 一键配置所有主流 CLI 工具',
-	].join('\n');
+	const releaseNotes = process.env.RELEASE_NOTES || `v${VERSION} 版本更新`;
 
 	let published = 0;
 	for (const art of artifacts) {
@@ -115,9 +131,12 @@ async function publishToBackend(artifacts) {
 			const body = JSON.stringify({
 				version: VERSION,
 				platform: art.platform,
-				downloadUrl: art.downloadUrl,
+				// 服务端要求绝对 http(s) URL
+				downloadUrl: `${apiBaseUrl.replace(/\/+$/, '')}/downloads/${VERSION}/${art.filename}`,
 				fileSize: art.sizeFormatted,
 				releaseNotes,
+				sha256: art.sha256,
+				minVersion: minVersion || undefined,
 				isLatest: true,
 			});
 			const resp = await fetch(`${apiBaseUrl}/api/admin/versions`, {
@@ -201,49 +220,56 @@ async function main() {
 	}
 	console.log('└────────────────────────────────────────────────────────────┘');
 
-	// 安装包上传 R2（>25MiB 无法放 Workers 静态资产），manifest 保留在 public
-	const downloadsDir = path.join(ROOT, '..', 'public', 'downloads', VERSION);
-	if (!fs.existsSync(downloadsDir)) {
-		fs.mkdirSync(downloadsDir, { recursive: true });
-	}
-	console.log(`\n☁️  上传安装包到 R2 (codeb-downloads):`);
+	// 计算每个安装包的 SHA-256（发布时写入 versions 表，供用户校验下载完整性）
+	console.log('\n🔐 计算 SHA-256...');
 	for (const art of artifacts) {
-		execSync(
-			`npx wrangler r2 object put codeb-downloads/downloads/${VERSION}/${art.filename} --file "${art.path}" --remote`,
-			{ cwd: ROOT, stdio: 'inherit' },
-		);
-		console.log(`  → r2://codeb-downloads/downloads/${VERSION}/${art.filename}`);
+		art.sha256 = await sha256File(art.path);
+		console.log(`  ${art.filename}: ${art.sha256.slice(0, 16)}…`);
 	}
 
-	// 生成版本清单 JSON
-	const manifest = {
-		version: VERSION,
-		buildDate: new Date().toISOString(),
-		artifacts: artifacts.map((a) => ({
-			filename: a.filename,
-			platform: a.platform,
-			size: a.sizeFormatted,
-			downloadUrl: `/downloads/${VERSION}/${a.filename}`,
-		})),
-	};
-	fs.writeFileSync(
-		path.join(downloadsDir, 'manifest.json'),
-		JSON.stringify(manifest, null, 2),
-		'utf-8',
-	);
-	console.log(`  → manifest.json (版本清单)`);
+	// 安装包上传 R2（>25MiB 无法放 Workers 静态资产）。
+	// 每个安装包传两处：
+	//   downloads/<版本>/  —— 稳定 URL，写入 versions 表供浏览器下载（历史版本可追溯）
+	//   downloads/         —— electron-updater 按 latest.yml 中的相对文件名从根目录取最新包
+	console.log(`\n☁️  上传安装包到 R2 (codeb-downloads):`);
+	for (const art of artifacts) {
+		for (const key of [`downloads/${VERSION}/${art.filename}`, `downloads/${art.filename}`]) {
+			execSync(`npx wrangler r2 object put codeb-downloads/${key} --file "${art.path}" --remote`, {
+				cwd: ROOT,
+				stdio: 'inherit',
+			});
+			console.log(`  → r2://codeb-downloads/${key}`);
+		}
+	}
+
+	// electron-updater 元数据：latest.yml 必须位于 downloads/ 根（与 electron-builder.yml publish.url 对齐），
+	// blockmap 与安装包同目录（根 + 版本目录各一份），用于差量下载与完整性校验
+	const updaterMeta = collectUpdaterMetadata();
+	if (updaterMeta.length > 0) {
+		console.log(`\n☁️  上传自动更新元数据到 R2:`);
+		for (const meta of updaterMeta) {
+			const keys = /^latest.*\.yml$/i.test(meta.filename)
+				? [`downloads/${meta.filename}`]
+				: [`downloads/${meta.filename}`, `downloads/${VERSION}/${meta.filename}`];
+			for (const key of keys) {
+				execSync(`npx wrangler r2 object put codeb-downloads/${key} --file "${meta.path}" --remote`, {
+					cwd: ROOT,
+					stdio: 'inherit',
+				});
+				console.log(`  → r2://codeb-downloads/${key}`);
+			}
+		}
+	} else {
+		console.log('\n⚠️  未找到 latest.yml/blockmap，应用内自动更新不可用（仍可浏览器下载更新）。');
+	}
 
 	// 发布到后端
 	if (shouldPublish) {
 		console.log('\n🚀 发布版本到后端...\n');
-		// 用正确的 downloadUrl 重新构建
-		const publishArtifacts = artifacts.map((a) => ({
-			...a,
-			downloadUrl: `/downloads/${VERSION}/${a.filename}`,
-		}));
-		await publishToBackend(publishArtifacts);
+		await publishToBackend(artifacts);
 	} else {
 		console.log('\n💡 如需发布到后端，加 --publish 参数并设置 ADMIN_TOKEN 环境变量。');
+		console.log('   可选环境变量：MIN_VERSION=2.4.0（强制更新阈值）、RELEASE_NOTES="更新日志"');
 	}
 
 	console.log('\n✅ 打包完成！\n');

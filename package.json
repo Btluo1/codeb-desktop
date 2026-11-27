@@ -1,38 +1,39 @@
 {
-  "name": "detstcc-desktop",
-  "version": "2.4.0",
-  "description": "Codeb — 集成所有主流 Code 的 AI 编程工具，一键配置，一键启动",
-  "main": "src/main/index.js",
-  "author": "detstcc",
-  "license": "MIT",
-  "scripts": {
-    "start": "electron .",
-    "dev": "electron . --dev",
-    "build": "electron-builder",
-    "build:win": "electron-builder --win",
-    "build:mac": "electron-builder --mac",
-    "build:linux": "electron-builder --linux",
-    "postinstall": "electron-builder install-app-deps",
-    "rebuild": "electron-builder install-app-deps",
-    "build:publish": "node scripts/build-and-publish.js"
-  },
-  "dependencies": {
-    "@xterm/addon-fit": "^0.10.0",
-    "@xterm/addon-web-links": "^0.11.0",
-    "@xterm/xterm": "^5.5.0",
-    "js-yaml": "^4.1.0",
-    "sharp": "^0.35.3"
-  },
-  "optionalDependencies": {
-    "node-pty": "^1.0.0"
-  },
-  "devDependencies": {
-    "electron": "^31.0.0",
-    "electron-builder": "^24.13.3",
-    "jimp": "^1.6.1",
-    "png-to-ico": "^3.0.2"
-  },
-  "build": {
-    "extends": "./electron-builder.yml"
-  }
+	"name": "detstcc-desktop",
+	"version": "2.4.9",
+	"description": "Codeb — 集成所有主流 Code 的 AI 编程工具，一键配置，一键启动",
+	"main": "src/main/index.js",
+	"author": "detstcc",
+	"license": "MIT",
+	"scripts": {
+		"start": "electron .",
+		"dev": "electron . --dev",
+		"build": "electron-builder",
+		"build:win": "electron-builder --win",
+		"build:mac": "electron-builder --mac",
+		"build:linux": "electron-builder --linux",
+		"postinstall": "electron-builder install-app-deps",
+		"rebuild": "electron-builder install-app-deps",
+		"build:publish": "node scripts/build-and-publish.js"
+	},
+	"dependencies": {
+		"@xterm/addon-fit": "^0.10.0",
+		"@xterm/addon-web-links": "^0.11.0",
+		"@xterm/xterm": "^5.5.0",
+		"electron-updater": "^6.8.9",
+		"js-yaml": "^4.1.0",
+		"sharp": "^0.35.3"
+	},
+	"optionalDependencies": {
+		"node-pty": "^1.0.0"
+	},
+	"devDependencies": {
+		"electron": "^31.0.0",
+		"electron-builder": "^24.13.3",
+		"jimp": "^1.6.1",
+		"png-to-ico": "^3.0.2"
+	},
+	"build": {
+		"extends": "./electron-builder.yml"
+	}
 }

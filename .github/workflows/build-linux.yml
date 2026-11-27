@@ -1,0 +1,39 @@
+name: Build Linux
+
+# 在 Linux 环境构建 AppImage 安装包（Windows 本机无法运行 mksquashfs）
+# 推送到 master 或手动触发（Actions 页面 Run workflow）均会构建
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+jobs:
+  build-linux:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install dependencies
+        run: npm ci || npm install
+
+      - name: Build AppImage
+        run: npx electron-builder --linux AppImage --x64 --publish never
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+
+      # AppImage 自动更新元数据（latest-linux.yml）随包一起产出
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-packages
+          path: |
+            releases/*.AppImage
+            releases/latest-linux.yml
+          if-no-files-found: error
+          retention-days: 14

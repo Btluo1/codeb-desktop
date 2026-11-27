@@ -72,6 +72,7 @@ function register(mainWindow) {
 	handle('api:crypto-config', () => api.getCryptoConfig());
 	handle('api:agents', () => api.getAgents());
 	handle('api:recharge-order', (_e, { amount, network, token }) => api.createRechargeOrder(amount, network, token));
+	handle('api:recharge-order-status', (_e, orderNo) => api.getRechargeOrderStatus(orderNo));
 	handle('api:crypto-recharge', (_e, { orderNo, txHash }) => api.cryptoRecharge(orderNo, txHash));
 
 	/* ---------- 提现 ---------- */
@@ -106,7 +107,13 @@ function register(mainWindow) {
 	registerConfigureHandler('config:configure-trae', (p, cb) => configRunner.configureTrae(p || {}, cb));
 
 	/* ---------- 更新检查 ---------- */
-	handle('update:check', async () => updater.checkOnce());
+	handle('update:check', async () => updater.checkOnce({ manual: true }));
+	handle('update:download', async () => updater.downloadUpdate());
+	handle('update:install', () => updater.installUpdate());
+	handle('update:skip', (_e, version) => {
+		updater.skipVersion(version);
+		return { ok: true };
+	});
 	handle('app:version', () => updater.getAppVersion());
 
 	/* ---------- 窗口控制 ---------- */

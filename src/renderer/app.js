@@ -80,8 +80,33 @@ function escapeHtml(s) {
 	return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
 
+/** 余额展示统一保留小数点后 4 位（多余位数四舍五入，去除尾随 0） */
+function fmtCredits(v) {
+	const n = Number(v) || 0;
+	return String(Math.round(n * 10000) / 10000);
+}
+
 function copyText(text) {
-	navigator.clipboard.writeText(text).then(() => toast(t('toastCopied'), 'success')).catch(() => {});
+	// navigator.clipboard 不可用（Electron 沙箱 / 非安全上下文）时用 execCommand 兜底，避免静默失败
+	const fallbackCopy = () => {
+		try {
+			const ta = document.createElement('textarea');
+			ta.value = text;
+			ta.style.cssText = 'position:fixed;opacity:0;pointer-events:none';
+			document.body.appendChild(ta);
+			ta.select();
+			const ok = document.execCommand('copy');
+			ta.remove();
+			toast(ok ? t('toastCopied') : t('toastCopyFailed'), ok ? 'success' : 'error');
+		} catch {
+			toast(t('toastCopyFailed'), 'error');
+		}
+	};
+	if (navigator.clipboard && navigator.clipboard.writeText) {
+		navigator.clipboard.writeText(text).then(() => toast(t('toastCopied'), 'success')).catch(fallbackCopy);
+	} else {
+		fallbackCopy();
+	}
 }
 
 function buildLanguageSwitch({ showLabel = true } = {}) {
@@ -159,9 +184,8 @@ function applyStaticTranslations() {
 	}
 	const _newTermBtn = $('#btnNewTerm');
 	if (_newTermBtn) _newTermBtn.title = t('terminalNewTab');
-	if (state.updateBannerInfo && $('#updateBanner')) {
-		$('#updateBanner').remove();
-		showUpdateBanner(state.updateBannerInfo);
+	if (state.updateBannerInfo && $('#updateDialog')) {
+		renderUpdateDialog();
 	}
 }
 
@@ -413,7 +437,10 @@ function registerStreamListeners() {
 		appendToTerminal($('#dashConfigLog'), data);
 	});
 	window.detstcc.update.onAvailable((info) => {
-		showUpdateBanner(info);
+		showUpdateDialog(info);
+	});
+	window.detstcc.update.onStatus((s) => {
+		handleUpdateStatus(s);
 	});
 	window.detstcc.onNavigate((viewId) => {
 		if (state.user) navigate(viewId);
@@ -457,12 +484,25 @@ async function openAgentsList() {
 			<button class="btn btn-ghost" id="agentsClose" style="padding:4px 8px;font-size:18px;line-height:1">×</button>
 		</div>
 		<p style="color:var(--text-dim);font-size:12px;margin-bottom:16px">${escapeHtml(t('agentsDesc'))}</p>
-		<div id="agentsList" style="display:flex;flex-direction:column;gap:10px"><div style="text-align:center;color:var(--text-dim);padding:20px">${escapeHtml(t('agentsLoading'))}</div></div>`;
+		<div id="agentsList" style="display:flex;flex-direction:column;gap:10px"><div style="text-align:center;color:var(--text-dim);padding:20px">${escapeHtml(t('agentsLoading'))}</div></div>
+		<!-- 淘宝购买兑换卡（固定双店入口，随代理商列表一同展示） -->
+		<div style="margin-top:16px;padding:12px;background:rgba(244,63,94,.05);border:1px solid rgba(244,63,94,.18);border-radius:8px">
+			<div style="font-size:13px;font-weight:600;margin-bottom:10px">${escapeHtml(t('taobaoBuyTitle'))}</div>
+			${taobaoShopsHtml('ag')}
+			<div style="font-size:11px;color:var(--red,#f87171)">${escapeHtml(t('taobaoOpenHint'))}</div>
+		</div>`;
 	overlay.appendChild(modal);
 	document.body.appendChild(overlay);
 	const closeModal = () => overlay.remove();
 	overlay.onclick = (e) => { if (e.target === overlay) closeModal(); };
 	$('#agentsClose').onclick = closeModal;
+	// 淘宝代理店：链接与复制按钮均点击复制，二维码点击放大
+	modal.querySelectorAll('.ag-taobao-copy, .ag-taobao-link').forEach((node) => {
+		node.onclick = () => copyText(node.dataset.url);
+	});
+	modal.querySelectorAll('.ag-taobao-qr').forEach((node) => {
+		node.onclick = () => openTaobaoQr(node.dataset.src, node.dataset.label);
+	});
 	const platformLabels = { taobao: t('platformTaobao'), xianyu: t('platformXianyu'), amazon: t('platformAmazon') };
 	const platformIcons = { taobao: ICONS.shopping, xianyu: ICONS.shopping, amazon: ICONS.shopping };
 	try {
@@ -517,47 +557,50 @@ function showConfirm(message) {
 }
 
 /* ===== 兑换弹窗 ===== */
-function openRedeem() {
-	if ($('#redeemModal')) return;
-	const overlay = el('div', 'modal-overlay');
-	overlay.id = 'redeemModal';
-	const modal = el('div', 'card');
-	modal.style.cssText = 'max-width:420px;width:100%;padding:24px;position:relative';
-	overlay.appendChild(modal);
-	document.body.appendChild(overlay);
-	const closeModal = () => overlay.remove();
-	overlay.onclick = (e) => { if (e.target === overlay) closeModal(); };
+// 淘宝代理店（购买兑换卡）：店铺链接 + 店铺商品二维码
+const TAOBAO_SHOPS = [
+	{ labelKey: 'taobaoShop1', url: 'https://h5.m.taobao.com/awp/core/detail.htm?ft=t&id=1043605911162', qr: 'taobao-shop1.png' },
+	{ labelKey: 'taobaoShop2', url: 'https://e.tb.cn/h.jTbIrUMKx8zuZft?tk=uDlV6aYY3ua', qr: 'taobao-shop2.png' },
+];
 
-	modal.innerHTML = `
-		<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px">
-			<div style="font-size:16px;font-weight:600;display:flex;align-items:center;gap:8px">${ICONS.ticket}<span>${escapeHtml(t('btnRedeem'))}</span></div>
-			<button class="btn btn-ghost" id="rdClose" style="padding:4px 8px;font-size:18px;line-height:1">×</button>
-		</div>
-		<div style="margin-bottom:14px">
-			<label class="field-label">${escapeHtml(t('redeemCode'))}</label>
-			<input class="field" id="rdCode" placeholder="${escapeHtml(t('redeemCodePlaceholder'))}" style="margin-top:6px;font-family:monospace">
-		</div>
-		<button class="btn btn-primary-sm" id="rdSubmit" style="width:100%;padding:10px">${escapeHtml(t('redeemAction'))}</button>
-		<div style="margin-top:14px;padding:10px 12px;background:rgba(59,130,246,.06);border-radius:8px;display:flex;align-items:center;justify-content:space-between;gap:8px">
-			<span style="font-size:12px;color:var(--text-dim)">${escapeHtml(t('agentsHint'))}</span>
-			<button class="btn btn-ghost" id="rdAgentsBtn" style="padding:4px 10px;font-size:12px;white-space:nowrap">${escapeHtml(t('agentsTitle'))}</button>
-		</div>
-	`;
-	document.getElementById('rdClose').onclick = closeModal;
-	const codeInput = document.getElementById('rdCode');
-	const submitBtn = document.getElementById('rdSubmit');
-	codeInput.onkeydown = (e) => { if (e.key === 'Enter') submitBtn.click(); };
-	submitBtn.onclick = withLoading(submitBtn, async () => {
-		const code = codeInput.value.trim();
-		if (!code) return;
-		const r = await window.detstcc.api.redeem(code);
-		if (r.error) { toast(r.error, 'error'); return; }
-		toast(t('redeemSuccess', { credits: r.credits }), 'success');
-		closeModal();
-		navigate('dashboard');
-	});
-	codeInput.focus();
-	document.getElementById('rdAgentsBtn').onclick = () => { closeModal(); openAgentsList(); };
+// 淘宝代理店卡片：二维码缩略图 + 店铺名 + 链接 + 复制按钮（prefix 区分不同弹窗的类名）
+function taobaoShopsHtml(prefix) {
+	return TAOBAO_SHOPS.map((s) => `
+				<div style="display:flex;gap:10px;align-items:center;margin-bottom:10px">
+					<img class="${prefix}-taobao-qr" src="${escapeHtml(s.qr)}" alt="${escapeHtml(t(s.labelKey))}" title="${escapeHtml(t('taobaoQrZoom'))}" data-src="${escapeHtml(s.qr)}" data-label="${escapeHtml(t(s.labelKey))}" style="width:64px;height:64px;flex:0 0 auto;object-fit:contain;background:#fff;border-radius:8px;padding:3px;cursor:zoom-in">
+					<div style="flex:1;min-width:0">
+						<div style="font-size:12px;font-weight:600;margin-bottom:5px">${escapeHtml(t(s.labelKey))}</div>
+						<div style="display:flex;align-items:center;gap:6px">
+							<span class="${prefix}-taobao-link" data-url="${escapeHtml(s.url)}" title="${escapeHtml(s.url)}" style="flex:1;min-width:0;font-family:monospace;font-size:11px;color:var(--primary,#3b82f6);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer">${escapeHtml(s.url)}</span>
+							<button class="btn btn-ghost ${prefix}-taobao-copy" data-url="${escapeHtml(s.url)}" style="padding:4px 10px;font-size:11px;white-space:nowrap">${escapeHtml(t('copyBtn'))}</button>
+						</div>
+					</div>
+				</div>`).join('');
+}
+
+// 二维码点击放大预览（便于手机直接扫码）
+function openTaobaoQr(src, label) {
+	if ($('#taobaoQrModal')) return;
+	const overlay = el('div', 'modal-overlay');
+	overlay.id = 'taobaoQrModal';
+	overlay.style.zIndex = '10000';
+	const box = el('div', 'card');
+	box.style.cssText = 'max-width:min(90vw,400px);width:100%;padding:20px;text-align:center;position:relative';
+	box.innerHTML = `
+		<button class="btn btn-ghost" id="taobaoQrClose" style="position:absolute;top:8px;right:8px;padding:4px 8px;font-size:18px;line-height:1">×</button>
+		<div style="font-size:14px;font-weight:600;margin-bottom:12px">${escapeHtml(label)}</div>
+		<img src="${escapeHtml(src)}" alt="${escapeHtml(label)}" style="width:100%;max-width:300px;height:auto;background:#fff;border-radius:8px;padding:6px">
+		<div style="font-size:11px;color:var(--text-dim);margin-top:10px">${escapeHtml(t('taobaoQrZoomHint'))}</div>`;
+	overlay.appendChild(box);
+	document.body.appendChild(overlay);
+	const close = () => overlay.remove();
+	overlay.onclick = (e) => { if (e.target === overlay) close(); };
+	box.querySelector('#taobaoQrClose').onclick = close;
+}
+
+// 兑换入口已合并进充值弹窗（加密货币 / 兑换码 双页签），此处保留兼容入口
+function openRedeem() {
+	openCryptoRecharge('redeem');
 }
 
 /* ===== 提现弹窗 ===== */
@@ -660,7 +703,7 @@ function openWithdraw() {
 		const resultBox = $('#wdResult');
 		if (!address || !amount || amount <= 0 || amount > 100000 || !code) { resultBox.innerHTML = `<span style="color:var(--red,#f87171)">${escapeHtml(t('withdrawFieldsRequired'))}</span>`; return; }
 		if (!/^0x[a-fA-F0-9]{40}$/.test(address)) { resultBox.innerHTML = `<span style="color:var(--red,#f87171)">${escapeHtml(t('withdrawInvalidAddress'))}</span>`; return; }
-		if (state.user && amount > (state.user.credits || 0)) { resultBox.innerHTML = `<span style="color:var(--red,#f87171)">提现金额不能超过当前余额 $${escapeHtml(String(state.user.credits || 0))}</span>`; return; }
+		if (state.user && amount > (state.user.credits || 0)) { resultBox.innerHTML = `<span style="color:var(--red,#f87171)">提现金额不能超过当前余额 $${escapeHtml(fmtCredits(state.user.credits || 0))}</span>`; return; }
 		resultBox.innerHTML = `<span style="color:var(--text-dim)">...</span>`;
 		try {
 			const r = await window.detstcc.api.withdraw(address, amount, code);
@@ -678,10 +721,10 @@ function openWithdraw() {
 	});
 }
 
-async function openCryptoRecharge() {
+async function openCryptoRecharge(defaultTab = 'redeem') {
 	if ($('#cryptoModal')) return;
 
-	// 拉取收款配置（带 TTL 缓存，5 分钟刷新）
+	// 拉取收款配置（带 TTL 缓存，5 分钟刷新）；失败不阻塞弹窗——兑换码页签仍可用
 	let cfg = _cryptoConfigCache;
 	if (!cfg || (Date.now() - _cryptoConfigCacheTs > _CRYPTO_CFG_TTL)) {
 		try {
@@ -689,17 +732,16 @@ async function openCryptoRecharge() {
 			_cryptoConfigCache = cfg;
 			_cryptoConfigCacheTs = Date.now();
 		} catch (e) {
-			toast(t('cryptoAddressEmpty'), 'error');
-			return;
+			cfg = null;
 		}
 	}
-	if (!cfg.networks || cfg.networks.length === 0 || !cfg.networks[0].address) { toast(t('cryptoAddressEmpty'), 'error'); return; }
+	const cryptoReady = !!(cfg && cfg.networks && cfg.networks.length > 0 && cfg.networks[0].address);
 
-	const title = t('cryptoRechargeTitle');
+	const title = t('btnRecharge');
 	const desc = t('cryptoRechargeDesc');
 	const rateHint = t('cryptoRateHint');
 
-	// 构建弹窗
+	// 构建弹窗（充值 = 加密货币 + 兑换码 双页签）
 	const overlay = el('div', 'modal-overlay');
 	overlay.id = 'cryptoModal';
 	overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.5);display:flex;align-items:center;justify-content:center;z-index:1000;padding:20px';
@@ -707,43 +749,90 @@ async function openCryptoRecharge() {
 	modal.style.cssText = 'max-width:480px;width:100%;max-height:90vh;overflow-y:auto;padding:24px;position:relative';
 	overlay.appendChild(modal);
 	document.body.appendChild(overlay);
-	const closeModal = () => { if (overlay._countdownTimer) clearInterval(overlay._countdownTimer); overlay.remove(); };
+	const closeModal = () => { if (overlay._countdownTimer) clearInterval(overlay._countdownTimer); if (overlay._statusTimer) clearInterval(overlay._statusTimer); overlay.remove(); };
 	overlay.onclick = (e) => { if (e.target === overlay) closeModal(); };
 
-	// ============ 余额充值：订单制两阶段流程 ============
+	const tabBase = 'flex:1;padding:8px;font-size:13px;border:none;border-radius:6px;cursor:pointer;font-weight:600;background:transparent;color:var(--text-dim)';
+	const tabActive = 'background:var(--bg-card,#fff);color:var(--text);box-shadow:0 1px 3px rgba(0,0,0,.1)';
+
+	const cryptoPaneHtml = cryptoReady ? `
+		<p style="color:var(--text-dim);font-size:12px;margin-bottom:16px">${escapeHtml(desc)}</p>
+		<div style="background:rgba(59,130,246,.08);border-radius:8px;padding:10px 12px;margin-bottom:16px;font-size:13px;color:var(--primary,#3b82f6);font-weight:600">${escapeHtml(rateHint)}</div>
+		<div style="margin-bottom:14px">
+			<label class="field-label">${escapeHtml(t('cryptoNetwork'))}</label>
+			<select class="field" id="cryptoNet" style="margin-top:6px">
+				${cfg.networks.map(n => `<option value="${escapeHtml(n.id)}">${escapeHtml(n.label)}</option>`).join('')}
+			</select>
+		</div>
+		<div style="margin-bottom:14px">
+			<label class="field-label">${escapeHtml(t('cryptoToken'))}</label>
+			<select class="field" id="cryptoTokenSel" style="margin-top:6px">
+				${cfg.tokens.map(tk => `<option value="${escapeHtml(tk)}">${escapeHtml(tk)}</option>`).join('')}
+			</select>
+		</div>
+		<div style="margin-bottom:16px">
+			<label class="field-label">${escapeHtml(t('cryptoAmount'))}</label>
+			<input class="field" id="cryptoAmount" type="number" min="1" step="1" placeholder="${escapeHtml(t('cryptoAmountPlaceholder'))}" style="margin-top:6px">
+			<div style="font-size:11px;color:var(--text-dim);margin-top:4px">${escapeHtml(t('cryptoAmountHint'))}</div>
+		</div>
+		<button class="btn btn-primary-sm" id="cryptoCreateOrder" style="width:100%">${escapeHtml(t('cryptoCreateOrder'))}</button>
+		<div style="margin-top:14px;padding:10px 12px;background:rgba(59,130,246,.06);border-radius:8px;display:flex;align-items:center;justify-content:space-between;gap:8px">
+			<span style="font-size:12px;color:var(--text-dim)">${escapeHtml(t('agentsHint'))}</span>
+			<button class="btn btn-ghost" id="cryptoAgentsBtn" style="padding:4px 10px;font-size:12px;white-space:nowrap">${escapeHtml(t('agentsTitle'))}</button>
+		</div>
+		<div id="cryptoResult" style="margin-top:12px;font-size:12px"></div>
+	` : `
+		<div style="text-align:center;color:var(--text-dim);padding:28px 12px;font-size:13px">${escapeHtml(t('cryptoAddressEmpty'))}</div>
+	`;
+
+	// ============ 余额充值：加密货币 / 兑换码 双页签 ============
 	modal.innerHTML = `
-			<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
-				<div style="font-size:16px;font-weight:600;display:flex;align-items:center;gap:8px">${ICONS.bitcoin}<span>${escapeHtml(title)}</span></div>
-				<button class="btn btn-ghost" id="cryptoClose" style="padding:4px 8px;font-size:18px;line-height:1">×</button>
-			</div>
-			<p style="color:var(--text-dim);font-size:12px;margin-bottom:16px">${escapeHtml(desc)}</p>
-			<div style="background:rgba(59,130,246,.08);border-radius:8px;padding:10px 12px;margin-bottom:16px;font-size:13px;color:var(--primary,#3b82f6);font-weight:600">${escapeHtml(rateHint)}</div>
+		<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
+			<div style="font-size:16px;font-weight:600;display:flex;align-items:center;gap:8px">${ICONS.bitcoin}<span>${escapeHtml(title)}</span></div>
+			<button class="btn btn-ghost" id="cryptoClose" style="padding:4px 8px;font-size:18px;line-height:1">×</button>
+		</div>
+		<div style="display:flex;gap:4px;background:var(--bg-tertiary,rgba(0,0,0,.05));border-radius:8px;padding:3px;margin-bottom:16px">
+			<button id="tabBtnCrypto" style="${tabBase}">${escapeHtml(t('cryptoRechargeTitle'))}</button>
+			<button id="tabBtnRedeem" style="${tabBase}">${escapeHtml(t('redeemCode'))}</button>
+		</div>
+		<div id="tabPaneCrypto">${cryptoPaneHtml}</div>
+		<div id="tabPaneRedeem" style="display:none">
 			<div style="margin-bottom:14px">
-				<label class="field-label">${escapeHtml(t('cryptoNetwork'))}</label>
-				<select class="field" id="cryptoNet" style="margin-top:6px">
-					${cfg.networks.map(n => `<option value="${escapeHtml(n.id)}">${escapeHtml(n.label)}</option>`).join('')}
-				</select>
+				<label class="field-label">${escapeHtml(t('redeemCode'))}</label>
+				<input class="field" id="rdCode" placeholder="${escapeHtml(t('redeemCodePlaceholder'))}" style="margin-top:6px;font-family:monospace">
 			</div>
-			<div style="margin-bottom:14px">
-				<label class="field-label">${escapeHtml(t('cryptoToken'))}</label>
-				<select class="field" id="cryptoTokenSel" style="margin-top:6px">
-					${cfg.tokens.map(tk => `<option value="${escapeHtml(tk)}">${escapeHtml(tk)}</option>`).join('')}
-				</select>
-			</div>
-			<div style="margin-bottom:16px">
-				<label class="field-label">${escapeHtml(t('cryptoAmount'))}</label>
-				<input class="field" id="cryptoAmount" type="number" min="1" step="1" placeholder="${escapeHtml(t('cryptoAmountPlaceholder'))}" style="margin-top:6px">
-				<div style="font-size:11px;color:var(--text-dim);margin-top:4px">${escapeHtml(t('cryptoAmountHint'))}</div>
-			</div>
-			<button class="btn btn-primary-sm" id="cryptoCreateOrder" style="width:100%">${escapeHtml(t('cryptoCreateOrder'))}</button>
+			<button class="btn btn-primary-sm" id="rdSubmit" style="width:100%;padding:10px">${escapeHtml(t('redeemAction'))}</button>
 			<div style="margin-top:14px;padding:10px 12px;background:rgba(59,130,246,.06);border-radius:8px;display:flex;align-items:center;justify-content:space-between;gap:8px">
 				<span style="font-size:12px;color:var(--text-dim)">${escapeHtml(t('agentsHint'))}</span>
-				<button class="btn btn-ghost" id="cryptoAgentsBtn" style="padding:4px 10px;font-size:12px;white-space:nowrap">${escapeHtml(t('agentsTitle'))}</button>
+				<button class="btn btn-ghost" id="rdAgentsBtn" style="padding:4px 10px;font-size:12px;white-space:nowrap">${escapeHtml(t('agentsTitle'))}</button>
 			</div>
-			<div id="cryptoResult" style="margin-top:12px;font-size:12px"></div>
-		`;
-		$('#cryptoClose').onclick = closeModal;
-			$('#cryptoAgentsBtn').onclick = () => { closeModal(); openAgentsList(); };
+			<div style="margin-top:10px;padding:12px;background:rgba(244,63,94,.05);border:1px solid rgba(244,63,94,.18);border-radius:8px">
+				<div style="font-size:13px;font-weight:600;margin-bottom:10px">${escapeHtml(t('taobaoBuyTitle'))}</div>
+				${taobaoShopsHtml('rd')}
+				<div style="font-size:11px;color:var(--red,#f87171)">${escapeHtml(t('taobaoOpenHint'))}</div>
+			</div>
+		</div>
+	`;
+
+	// 页签切换
+	const paneCrypto = modal.querySelector('#tabPaneCrypto');
+	const paneRedeem = modal.querySelector('#tabPaneRedeem');
+	const tabBtnCrypto = modal.querySelector('#tabBtnCrypto');
+	const tabBtnRedeem = modal.querySelector('#tabBtnRedeem');
+	const switchTab = (name) => {
+		const isCrypto = name === 'crypto';
+		paneCrypto.style.display = isCrypto ? '' : 'none';
+		paneRedeem.style.display = isCrypto ? 'none' : '';
+		tabBtnCrypto.style.cssText = tabBase + (isCrypto ? ';' + tabActive : '');
+		tabBtnRedeem.style.cssText = tabBase + (!isCrypto ? ';' + tabActive : '');
+	};
+	tabBtnCrypto.onclick = () => switchTab('crypto');
+	tabBtnRedeem.onclick = () => switchTab('redeem');
+	$('#cryptoClose').onclick = closeModal;
+
+	// 加密货币页签：创建充值订单（订单制两阶段流程）
+	if (cryptoReady) {
+		$('#cryptoAgentsBtn').onclick = () => { closeModal(); openAgentsList(); };
 		$('#cryptoCreateOrder').onclick = withLoading($('#cryptoCreateOrder'), async () => {
 			const network = $('#cryptoNet').value;
 			const token = $('#cryptoTokenSel').value;
@@ -761,7 +850,33 @@ async function openCryptoRecharge() {
 				resultBox.innerHTML = `<span style="color:var(--red,#f87171)">${escapeHtml(e.message)}</span>`;
 			}
 		});
-		return;
+	}
+
+	// 兑换码页签：提交兑换
+	const codeInput = $('#rdCode');
+	const submitBtn = $('#rdSubmit');
+	codeInput.onkeydown = (e) => { if (e.key === 'Enter') submitBtn.click(); };
+	submitBtn.onclick = withLoading(submitBtn, async () => {
+		const code = codeInput.value.trim();
+		if (!code) return;
+		const r = await window.detstcc.api.redeem(code);
+		if (r.error) { toast(r.error, 'error'); return; }
+		toast(t('redeemSuccess', { credits: fmtCredits(r.credits) }), 'success');
+		closeModal();
+		navigate('dashboard');
+	});
+	$('#rdAgentsBtn').onclick = () => { closeModal(); openAgentsList(); };
+	// 淘宝代理店：链接与复制按钮均点击复制，二维码点击放大
+	modal.querySelectorAll('.rd-taobao-copy, .rd-taobao-link').forEach((node) => {
+		node.onclick = () => copyText(node.dataset.url);
+	});
+	modal.querySelectorAll('.rd-taobao-qr').forEach((node) => {
+		node.onclick = () => openTaobaoQr(node.dataset.src, node.dataset.label);
+	});
+
+	// 初始页签：加密货币不可用时默认落到兑换码
+	switchTab(cryptoReady ? defaultTab : 'redeem');
+	if (!cryptoReady || defaultTab === 'redeem') codeInput.focus();
 }
 
 // 充值阶段2：显示精确金额 + 收款地址 + 倒计时，用户转账后输入 txHash 验证
@@ -790,6 +905,7 @@ function renderRechargeStep2(order, closeModal, overlay) {
 			<span style="font-size:12px;color:var(--text-dim)">${escapeHtml(t('cryptoOrderNo'))}: ${escapeHtml(order.orderNo)}</span>
 			<span style="font-size:12px;color:var(--warning,#ca8a04);font-weight:600" id="cryptoCountdown"></span>
 		</div>
+		<div style="margin-bottom:14px;padding:10px 12px;border-radius:8px;background:var(--bg-secondary,rgba(127,127,127,.08));font-size:12px;color:var(--text-dim);line-height:1.6">${escapeHtml(t('cryptoAutoDetectHint'))}<div id="cryptoAutoStatus" style="margin-top:4px;color:var(--green,#16a34a)">${escapeHtml(t('cryptoAutoDetecting'))}</div></div>
 		<div style="margin-bottom:16px">
 			<label class="field-label">${escapeHtml(t('cryptoTxHash'))}</label>
 			<input class="field" id="cryptoTxInput" placeholder="${escapeHtml(t('cryptoTxHashPlaceholder'))}" style="margin-top:6px;font-family:monospace;font-size:12px">
@@ -811,12 +927,29 @@ function renderRechargeStep2(order, closeModal, overlay) {
 	};
 	updateCountdown();
 	overlay._countdownTimer = setInterval(updateCountdown, 1000);
+	// 自动检测轮询：后端 cron 每分钟扫链，这里每 15 秒查一次订单状态，到账即时提示
+	const showAutoCredited = (credits) => {
+		const statusEl = $('#cryptoAutoStatus');
+		if (!statusEl) return;
+		statusEl.innerHTML = `<span style="font-weight:600">${escapeHtml(t('cryptoRechargeSuccess', { credits: fmtCredits(credits) }))}</span>`;
+		toast(t('cryptoRechargeSuccess', { credits: fmtCredits(credits) }), 'success');
+		if (overlay._statusTimer) { clearInterval(overlay._statusTimer); overlay._statusTimer = null; }
+		setTimeout(() => { closeModal(); navigate('dashboard'); }, 2000);
+	};
+	const pollStatus = async () => {
+		try {
+			const r = await window.detstcc.api.getRechargeOrderStatus(order.orderNo);
+			if (r && r.status === 'paid') showAutoCredited(r.credits);
+		} catch {}
+	};
+	overlay._statusTimer = setInterval(pollStatus, 15000);
+	pollStatus();
 	// 提交验证
 	$('#cryptoSubmit').onclick = withLoading($('#cryptoSubmit'), async () => {
 		const txHash = $('#cryptoTxInput').value.trim();
 		const resultBox = $('#cryptoResult');
 		if (!txHash) { resultBox.innerHTML = `<span style="color:var(--red,#f87171)">${escapeHtml(t('cryptoEnterTxHash'))}</span>`; return; }
-		if (Date.now() > expiresAt) { resultBox.innerHTML = `<span style="color:var(--red,#f87171)">${escapeHtml(t('cryptoOrderExpired'))}</span>`; return; }
+		if (Date.now() > expiresAt + 5 * 60 * 1000) { resultBox.innerHTML = `<span style="color:var(--red,#f87171)">${escapeHtml(t('cryptoOrderExpired'))}</span>`; return; }
 		resultBox.innerHTML = `<span style="color:var(--text-dim)">${escapeHtml(t('cryptoVerifying'))}</span>`;
 		try {
 			const r = await window.detstcc.api.cryptoRecharge(order.orderNo, txHash);
@@ -827,8 +960,8 @@ function renderRechargeStep2(order, closeModal, overlay) {
 				resultBox.innerHTML = `<span style="color:var(--text-dim)">${escapeHtml(r.message || t('cryptoVerifying'))}</span>`;
 			} else if (r.credits != null) {
 				// 仅当后端返回明确的 credits 时才确认充值成功
-				resultBox.innerHTML = `<span style="color:var(--green,#4ade80);font-weight:600">${escapeHtml(t('cryptoRechargeSuccess', { credits: r.credits }))}</span>`;
-				toast(t('cryptoRechargeSuccess', { credits: r.credits }), 'success');
+				resultBox.innerHTML = `<span style="color:var(--green,#4ade80);font-weight:600">${escapeHtml(t('cryptoRechargeSuccess', { credits: fmtCredits(r.credits) }))}</span>`;
+				toast(t('cryptoRechargeSuccess', { credits: fmtCredits(r.credits) }), 'success');
 				setTimeout(() => { closeModal(); navigate('dashboard'); }, 2000);
 			} else {
 				// 兜底：响应格式异常，不显示成功
@@ -840,26 +973,137 @@ function renderRechargeStep2(order, closeModal, overlay) {
 	});
 }
 
-/* ===== 更新提示横幅 ===== */
-function showUpdateBanner(info) {
-	// 避免重复显示
-	if ($('#updateBanner')) return;
+/* ===== 更新提示弹窗 ===== */
+// 发现新版本时弹出居中弹窗（强制更新时不可关闭/跳过）
+function showUpdateDialog(info) {
 	state.updateBannerInfo = info;
-	const banner = el('div', 'update-banner');
-	banner.id = 'updateBanner';
-	banner.innerHTML = `
-		<div class="ub-text">
-			<strong>${escapeHtml(t('updateBannerTitle', { latestVersion: info.latestVersion }))}</strong>
-			${escapeHtml(t('updateBannerCurrent', { currentVersion: info.currentVersion }))}
-		</div>
-		<div class="flex gap8">
-			${info.downloadUrl ? `<button class="btn btn-primary-sm" id="btnDownloadUpdate">⬇ ${escapeHtml(t('updateBannerDownload'))}</button>` : ''}
-			<button class="btn" id="btnDismissUpdate">${escapeHtml(t('updateBannerLater'))}</button>
+	// 保留已有的下载状态（如语言切换触发重渲染时不丢失下载进度）
+	state.updateDlState = state.updateDlState || { status: 'idle', percent: 0 };
+	// 已打开则仅刷新内容，避免叠加多个弹窗
+	if ($('#updateDialog')) {
+		renderUpdateDialog();
+		return;
+	}
+	const overlay = el('div', 'modal-overlay');
+	overlay.id = 'updateDialog';
+	overlay.style.zIndex = '10000';
+	const box = el('div', 'card');
+	box.style.cssText = 'max-width:440px;width:100%;padding:24px;position:relative';
+	box.innerHTML = `
+		<button class="btn btn-ghost" id="updateDialogClose" style="position:absolute;top:10px;right:10px;padding:4px 9px;font-size:16px;line-height:1">×</button>
+		<div style="font-size:16px;font-weight:600;display:flex;align-items:center;gap:8px;margin-bottom:14px">${ICONS.download}<span>${escapeHtml(t('updateDialogHeading'))}</span></div>
+		<div id="updateDialogBody"></div>`;
+	overlay.appendChild(box);
+	document.body.appendChild(overlay);
+	overlay.onclick = (e) => {
+		if (e.target === overlay && !info.forceUpdate) closeUpdateDialog();
+	};
+	$('#updateDialogClose').onclick = () => {
+		if (info.forceUpdate) return; // 强制更新不允许关闭
+		closeUpdateDialog();
+	};
+	renderUpdateDialog();
+}
+
+function closeUpdateDialog() {
+	const d = $('#updateDialog');
+	if (d) d.remove();
+	state.updateBannerInfo = null;
+	state.updateDlState = { status: 'idle', percent: 0 };
+}
+
+/* 弹窗状态机：idle → downloading(%) → downloaded(重启安装) / error(重试+浏览器下载) */
+function renderUpdateDialog() {
+	const info = state.updateBannerInfo;
+	const body = $('#updateDialogBody');
+	if (!info || !body) return;
+	const dl = state.updateDlState || { status: 'idle', percent: 0 };
+	const notesHtml = info.releaseNotes
+		? `<div style="max-height:150px;overflow-y:auto;background:var(--bg-secondary,#f7f7f8);border:1px solid var(--border);border-radius:8px;padding:10px 12px;font-size:12px;line-height:1.7;color:var(--text-secondary);white-space:pre-wrap;margin-top:12px">${escapeHtml(info.releaseNotes)}</div>`
+		: '';
+	const forceHtml = info.forceUpdate
+		? `<div style="color:var(--red,#dc2626);font-size:12px;margin-top:10px">${escapeHtml(t('updateForceNotice'))}</div>`
+		: '';
+	const progressHtml =
+		dl.status === 'downloading'
+			? `<div style="height:6px;border-radius:3px;background:var(--bg-tertiary,#ececef);overflow:hidden;margin-top:14px"><div style="height:100%;width:${Math.max(0, Math.min(100, dl.percent))}%;background:var(--primary,#0a0a0a);transition:width .2s ease"></div></div>`
+			: '';
+
+	let primaryBtn = '';
+	if (dl.status === 'downloaded') {
+		primaryBtn = `<button class="btn btn-primary-sm" id="btnUpdatePrimary">⟳ ${escapeHtml(t('updateBannerRestart'))}</button>`;
+	} else if (dl.status === 'downloading') {
+		primaryBtn = `<button class="btn btn-primary-sm" id="btnUpdatePrimary" disabled>⬇ ${escapeHtml(t('updateBannerDownloading', { percent: dl.percent }))}</button>`;
+	} else if (info.autoDownload) {
+		primaryBtn = `<button class="btn btn-primary-sm" id="btnUpdatePrimary">⬇ ${escapeHtml(t('updateBannerDownloadInApp'))}</button>`;
+	} else if (info.downloadUrl) {
+		primaryBtn = `<button class="btn btn-primary-sm" id="btnUpdatePrimary">⬇ ${escapeHtml(t('updateBannerDownload'))}</button>`;
+	}
+	// 下载失败：额外提供浏览器下载兜底
+	if (dl.status === 'error' && info.downloadUrl) {
+		primaryBtn += `<button class="btn" id="btnUpdateBrowser">${escapeHtml(t('updateBannerBrowserDownload'))}</button>`;
+	}
+	// 强制更新：不允许"稍后"和"跳过"
+	const secondaryBtns = info.forceUpdate
+		? ''
+		: `<button class="btn" id="btnSkipUpdate">${escapeHtml(t('updateBannerSkip'))}</button>
+		   <button class="btn" id="btnDismissUpdate">${escapeHtml(t('updateBannerLater'))}</button>`;
+
+	body.innerHTML = `
+		<div style="font-size:15px;font-weight:600">${escapeHtml(t('updateBannerTitle', { latestVersion: info.latestVersion }))}</div>
+		<div style="font-size:12px;color:var(--text-dim);margin-top:2px">${escapeHtml(t('updateBannerCurrent', { currentVersion: info.currentVersion }))}</div>
+		${notesHtml}
+		${progressHtml}
+		${forceHtml}
+		<div class="flex gap8" style="justify-content:flex-end;margin-top:18px;flex-wrap:wrap">
+			${secondaryBtns}
+			${primaryBtn}
 		</div>`;
-	$('#nav').after(banner);
-	const dlBtn = $('#btnDownloadUpdate');
-	if (dlBtn) dlBtn.onclick = () => window.detstcc.window.openExternal(info.downloadUrl);
-	$('#btnDismissUpdate').onclick = () => banner.remove();
+
+	const primary = $('#btnUpdatePrimary');
+	if (primary)
+		primary.onclick = async () => {
+			if (dl.status === 'downloaded') {
+				await window.detstcc.update.install();
+				return;
+			}
+			if (dl.status === 'downloading') return;
+			if (info.autoDownload) {
+				state.updateDlState = { status: 'downloading', percent: 0 };
+				renderUpdateDialog();
+				await window.detstcc.update.download();
+				// 失败时由 update:status 的 error 事件刷新界面；无事件时保持 downloading 也无碍（下次点击可重试）
+			} else if (info.downloadUrl) {
+				window.detstcc.window.openExternal(info.downloadUrl);
+			}
+		};
+	const browserBtn = $('#btnUpdateBrowser');
+	if (browserBtn) browserBtn.onclick = () => window.detstcc.window.openExternal(info.downloadUrl);
+	const skipBtn = $('#btnSkipUpdate');
+	if (skipBtn)
+		skipBtn.onclick = async () => {
+			await window.detstcc.update.skip(info.latestVersion);
+			closeUpdateDialog();
+		};
+	const dismissBtn = $('#btnDismissUpdate');
+	if (dismissBtn) dismissBtn.onclick = closeUpdateDialog;
+}
+
+/* 处理主进程推送的下载进度/完成/失败事件 */
+function handleUpdateStatus(s) {
+	if (!s || !state.updateBannerInfo) return;
+	if (s.status === 'downloading') {
+		state.updateDlState = { status: 'downloading', percent: s.percent || 0 };
+		renderUpdateDialog();
+	} else if (s.status === 'downloaded') {
+		state.updateDlState = { status: 'downloaded', percent: 100 };
+		renderUpdateDialog();
+		toast(t('updateReady'), 'success');
+	} else if (s.status === 'error') {
+		state.updateDlState = { status: 'error', percent: 0 };
+		renderUpdateDialog();
+		toast(t('updateDownloadFailed'), 'error');
+	}
 }
 
 /* ===== 桌面端 OAuth 登录 ===== */
@@ -905,11 +1149,16 @@ function showAuthError(msg) {
 async function handleLogout() {
 	try { await window.detstcc.auth.logout(); } catch {}
 	state.user = null;
+	// 清空仪表板 SWR 缓存，避免下个账号看到旧数据
+	state.dashboardPrimed = false;
+	state.currentKey = null;
+	state.relayBaseUrl = null;
+	state.models = [];
 	// 销毁所有终端
 	destroyAllTerminals();
-	const banner = $('#updateBanner');
-	if (banner) banner.remove();
-	state.updateBannerInfo = null;
+	const dialog = $('#updateDialog');
+	if (dialog) dialog.remove();
+	// 保留 updateBannerInfo：重新登录后若有新版本继续提醒
 	showAuth();
 }
 
@@ -932,6 +1181,8 @@ function onLoginSuccess(user) {
 	$('#workspace').classList.remove('hidden');
 	renderNav();
 	navigate('dashboard');
+	// 登录后若存在未处理的新版本提醒，重新弹出更新弹窗
+	if (state.updateBannerInfo) showUpdateDialog(state.updateBannerInfo);
 	// 延迟启动终端，等 workspace DOM 布局完成（holder 需有实际尺寸，否则 xterm fit() 抛异常）
 	requestAnimationFrame(() => requestAnimationFrame(() => startPersistentTerminal()));
 }
@@ -955,7 +1206,7 @@ function renderNav() {
 function updateNavCredits() {
 	const c = $('#navCredits');
 	if (state.user) {
-		c.textContent = t('creditsShort', { credits: state.user.credits });
+		c.textContent = t('creditsShort', { credits: fmtCredits(state.user.credits) });
 		c.classList.remove('hidden');
 	} else {
 		c.classList.add('hidden');
@@ -972,32 +1223,49 @@ async function navigate(viewId) {
 		renderSettings();
 		return; // 设置页自成一体；下方代码是仪表盘专属构建，执行会覆盖设置内容（且 !state.user 时会误报网络错误）
 	}
-	view.innerHTML = loading(t('dashboardLoading'));
-
 	// 中转站模式：获取平台中转密钥与中转端点（平台密钥支持全部模型）
 	const currentProvider = CODE_TOOLS[state.selectedCode]?.provider || 'codebuddy';
-	try {
-		const keyRes = await window.detstcc.api.currentKey(currentProvider);
-		if (keyRes && keyRes.key) {
-			state.currentKey = keyRes.key;
-			state.relayBaseUrl = keyRes.baseUrl || null;
-		} else {
-			state.currentKey = null;
-			state.relayBaseUrl = null;
-		}
-	} catch {
+	// SWR：已有缓存数据时先用旧数据渲染（秒开）、后台并行刷新后重渲染；首次进入才显示加载态
+	const hasCache = state.dashboardPrimed === true;
+	if (!hasCache) view.innerHTML = loading(t('dashboardLoading'));
+	const refresh = refreshDashboardData(currentProvider);
+	if (hasCache) {
+		buildDashboard(view);
+		await refresh;
+		// 后台刷新期间用户已切到其他视图，放弃重渲染
+		if (state.currentView !== viewId) return;
+		buildDashboard(view);
+		return;
+	}
+	await refresh;
+	buildDashboard(view);
+}
+
+/**
+ * 并行拉取仪表板数据（平台中转密钥 + 模型列表），仅更新 state，渲染由调用方负责。
+ * 网络/服务端异常时保留旧数据，不阻塞仪表板。
+ */
+async function refreshDashboardData(currentProvider) {
+	const [keyRes, modelsRes] = await Promise.all([
+		window.detstcc.api.currentKey(currentProvider).catch(() => null),
+		window.detstcc.api.models().catch(() => null),
+	]);
+	if (keyRes && keyRes.key) {
+		state.currentKey = keyRes.key;
+		state.relayBaseUrl = keyRes.baseUrl || null;
+	} else if (keyRes && !keyRes.error) {
+		// 明确返回"无密钥"才清空；error/网络异常保留旧密钥
 		state.currentKey = null;
 		state.relayBaseUrl = null;
 	}
+	if (modelsRes && Array.isArray(modelsRes.models)) {
+		state.models = modelsRes.models;
+	}
+	state.dashboardPrimed = true;
+}
 
-	// 加载模型列表（每次刷新，以反映当前渠道可用性；失败保留旧列表不阻塞仪表板）
-	try {
-		const modelsRes = await window.detstcc.api.models();
-		if (modelsRes && Array.isArray(modelsRes.models)) {
-			state.models = modelsRes.models;
-		}
-	} catch { /* 模型加载失败不阻塞仪表板 */ }
-
+/** 用 state 中的当前数据构建仪表板 DOM（SWR 下可重复调用用于刷新） */
+function buildDashboard(view) {
 	// 可见模型 = 当前渠道可用的模型（服务端按活跃渠道 supported_models 标记 available）
 	const visibleModels = state.models.filter((m) => m.available !== false);
 
@@ -1031,7 +1299,7 @@ async function navigate(viewId) {
 	const nameRow = el('div', 'kv', `<span class="kv-key">${escapeHtml(t('labelUsername'))}</span><span class="kv-val">${nameWithBadges}</span>`);
 	acctCard.appendChild(nameRow);
 	const creditColor = credits < 5 ? 'var(--red, #f87171)' : 'var(--green, #4ade80)';
-	const creditRow = el('div', 'kv', `<span class="kv-key">${escapeHtml(t('labelCreditBalance'))}</span><span class="kv-val" style="color:${creditColor};font-weight:700">$${escapeHtml(String(credits))}</span>`);
+	const creditRow = el('div', 'kv', `<span class="kv-key">${escapeHtml(t('labelCreditBalance'))}</span><span class="kv-val" style="color:${creditColor};font-weight:700">$${escapeHtml(fmtCredits(credits))}</span>`);
 	acctCard.appendChild(creditRow);
 
 	// 余额操作按钮（移入账户信息卡片）
@@ -1043,12 +1311,9 @@ async function navigate(viewId) {
 	// const withdrawBtn = el('button', 'btn'); withdrawBtn.style.cssText = 'flex:1;font-size:12px;padding:6px 8px'; withdrawBtn.innerHTML = '<span style="font-size:14px">' + ICONS.bitcoin + '</span><span style="margin-left:3px">' + escapeHtml(t('withdrawTitle')) + '</span>';
 	// withdrawBtn.style.flex = '1';
 	// withdrawBtn.onclick = () => openWithdraw();
-	const redeemBtn = el('button', 'btn'); redeemBtn.style.cssText = 'flex:1;font-size:12px;padding:6px 8px'; redeemBtn.innerHTML = '<span style="font-size:14px">' + ICONS.ticket + '</span><span style="margin-left:3px">' + escapeHtml(t('btnRedeem')) + '</span>';
-	redeemBtn.style.flex = '1';
-	redeemBtn.onclick = () => openRedeem();
+	// 兑换已合并进充值弹窗（加密货币 / 兑换码 双页签），不再单独设按钮
 	balanceRow.appendChild(rechargeBtn);
 	// balanceRow.appendChild(withdrawBtn); // 提现功能暂时停用
-	balanceRow.appendChild(redeemBtn);
 	acctCard.appendChild(balanceRow);
 	view.appendChild(acctCard);
 
@@ -1077,7 +1342,6 @@ async function navigate(viewId) {
 				const tool = CODE_TOOLS[id] || {};
 				return {
 					value: id, label: tool.label, desc: getToolDesc(id),
-					badge: id === 'codebuddy' ? t('recommendedLabel') : null,
 				};
 			}),
 			current: state.selectedCodeToolId || 'codebuddy',
@@ -1948,7 +2212,7 @@ function renderSettings() {
 		acctCard.appendChild(el('div', 'card-title', iconTitle('user', t('settingsCurrentAccount'))));
 		acctCard.appendChild(kv(t('labelUsername'), state.user.username));
 		acctCard.appendChild(kv(t('labelRole'), state.user.is_admin ? t('roleAdmin') : t('roleUser')));
-		acctCard.appendChild(kv(t('labelCredits'), state.user.credits));
+		acctCard.appendChild(kv(t('labelCredits'), fmtCredits(state.user.credits)));
 		view.appendChild(acctCard);
 	}
 
@@ -1960,8 +2224,13 @@ function renderSettings() {
 	const checkBtn = el('button', 'btn btn-primary-sm mt16', ICONS.search + ' ' + escapeHtml(t('checkUpdates')));
 	checkBtn.onclick = withLoading(checkBtn, async () => {
 		const r = await window.detstcc.update.check();
+		if (r && r.error) {
+			// 网络/接口失败：明确提示"检查失败"，不误导为"已是最新"
+			toast(t('updateCheckFailed'), 'error');
+			return;
+		}
 		if (r.hasUpdate) {
-			showUpdateBanner(r);
+			showUpdateDialog(r);
 			toast(t('updateFound', { version: r.latestVersion }), 'success');
 		} else {
 			toast(t('upToDate'), 'info');

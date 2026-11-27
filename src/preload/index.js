@@ -12,6 +12,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 const _listeners = {
 	'config:log': [],
 	'update:available': [],
+	'update:status': [],
 	'navigate': [],
 	'pty:data': [],
 	'pty:exit': [],
@@ -53,6 +54,7 @@ contextBridge.exposeInMainWorld('detstcc', {
 		getCryptoConfig: () => ipcRenderer.invoke('api:crypto-config'),
 		getAgents: () => ipcRenderer.invoke('api:agents'),
 		createRechargeOrder: (amount, network, token) => ipcRenderer.invoke('api:recharge-order', { amount, network, token }),
+		getRechargeOrderStatus: (orderNo) => ipcRenderer.invoke('api:recharge-order-status', orderNo),
 		cryptoRecharge: (orderNo, txHash) => ipcRenderer.invoke('api:crypto-recharge', { orderNo, txHash }),
 
 		/* 提现 */
@@ -106,8 +108,12 @@ contextBridge.exposeInMainWorld('detstcc', {
 	/* 更新检查 */
 	update: {
 		check: () => ipcRenderer.invoke('update:check'),
+		download: () => ipcRenderer.invoke('update:download'),
+		install: () => ipcRenderer.invoke('update:install'),
+		skip: (version) => ipcRenderer.invoke('update:skip', version),
 		getVersion: () => ipcRenderer.invoke('app:version'),
 		onAvailable: (cb) => _listeners['update:available'].push(cb),
+		onStatus: (cb) => _listeners['update:status'].push(cb),
 	},
 
 	/* 窗口/应用控制 */

@@ -1,0 +1,4 @@
+provider: generic
+url: https://code.btluo.com/downloads/
+channel: latest
+updaterCacheDirName: detstcc-desktop-updater

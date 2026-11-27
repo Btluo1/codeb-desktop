@@ -1,5 +1,12 @@
 appId: com.detstcc.desktop
 productName: Codeb
+# electron-updater 自动更新元数据（latest.yml）发布位置：
+# 构建后将 releases/latest.yml、exe、blockmap 上传到 R2 codeb-downloads 桶的 downloads/ 前缀下，
+# 由 Worker /downloads/ 路由对外流式提供。
+publish:
+  - provider: generic
+    url: https://code.btluo.com/downloads/
+    channel: latest
 protocols:
   - name: Codeb
     schemes:
@@ -28,8 +35,10 @@ win:
     - nsis
   icon: build/icon.ico
   artifactName: ${productName}-${version}-${arch}.${ext}
-  signAndEditExecutable: false
-  forceCodeSigning: false
+  # 必须为 true（默认）：electron-builder 才能用 rcedit 把 build/icon.ico 写进 exe 资源。
+  # 之前设为 false 导致 exe 保留 Electron 默认原子图标（桌面快捷方式/任务栏显示默认 logo）。
+  # 无证书时通过 CSC_IDENTITY_AUTO_DISCOVERY=false 跳过签名，只编辑资源。
+  signAndEditExecutable: true
 mac:
   target:
     - dmg

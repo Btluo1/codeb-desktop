@@ -236,20 +236,33 @@ function createWindow() {
 			}
 		},
 		onCheckUpdate: async () => {
-			const r = await updater.checkOnce();
+			const r = await updater.checkOnce({ manual: true });
 			if (!mainWindow || mainWindow.isDestroyed()) return;
+			if (r.error) {
+				dialog.showMessageBox(mainWindow, {
+					type: 'warning',
+					title: '检查更新失败',
+					message: '无法连接更新服务器，请检查网络后重试',
+					buttons: ['确定'],
+				});
+				return;
+			}
 			if (r.hasUpdate) {
+				const buttons = r.forceUpdate ? ['前往下载'] : ['前往下载', '稍后'];
 				dialog.showMessageBox(mainWindow, {
 					type: 'info',
 					title: '发现新版本',
 					message: `发现新版本 v${r.latestVersion}`,
-					detail: `当前版本 v${r.currentVersion}\n\n${r.releaseNotes || ''}\n\n点击确定前往下载。`,
-					buttons: ['前往下载', '稍后'],
+					detail:
+						`当前版本 v${r.currentVersion}\n\n${r.releaseNotes || ''}\n\n` +
+						(r.forceUpdate ? '当前版本已低于最低支持版本，必须更新后才能继续使用。' : '点击确定前往下载。'),
+					buttons,
 				}).then((res) => {
+					if (res.response !== 0) return;
 					const safeDownloadUrl = updater.normalizeExternalHttpUrl(r.downloadUrl);
-					if (res.response === 0 && safeDownloadUrl) {
+					if (safeDownloadUrl) {
 						shell.openExternal(safeDownloadUrl);
-					} else if (res.response === 0) {
+					} else {
 						if (!mainWindow || mainWindow.isDestroyed()) return;
 						dialog.showMessageBox(mainWindow, {
 							type: 'error',
@@ -336,8 +349,17 @@ function setupMenu() {
 				{
 					label: '检查更新',
 					click: async () => {
-						const r = await updater.checkOnce();
+						const r = await updater.checkOnce({ manual: true });
 						if (!mainWindow || mainWindow.isDestroyed()) return;
+						if (r.error) {
+							dialog.showMessageBox(mainWindow, {
+								type: 'warning',
+								title: '检查更新失败',
+								message: '无法连接更新服务器，请检查网络后重试',
+								buttons: ['确定'],
+							});
+							return;
+						}
 						if (!r.hasUpdate) {
 							dialog.showMessageBox(mainWindow, {
 								type: 'info',

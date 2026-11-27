@@ -86,6 +86,7 @@ const api = {
 	getCryptoConfig: () => get('/api/user/crypto-config'),
 	getAgents: () => get('/api/agents'),
 	createRechargeOrder: (amount, network, token) => post('/api/user/recharge-order', { amount, network, token }),
+	getRechargeOrderStatus: (orderNo) => get('/api/user/recharge-order?orderNo=' + encodeURIComponent(orderNo)),
 	cryptoRecharge: (orderNo, txHash) => post('/api/user/crypto-recharge', { orderNo, txHash }),
 
 

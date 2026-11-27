@@ -1,0 +1,8 @@
+version: 2.4.6
+files:
+  - url: Codeb-2.4.6-x64.exe
+    sha512: PWX3qrrad9sJ0yN9S/Rmqc2hbIn7zJmBvZpmFxn/hNoYvPZwF1i1L618fae7PmcaaMzSvcZXawodvGyBL+BGTg==
+    size: 89315433
+path: Codeb-2.4.6-x64.exe
+sha512: PWX3qrrad9sJ0yN9S/Rmqc2hbIn7zJmBvZpmFxn/hNoYvPZwF1i1L618fae7PmcaaMzSvcZXawodvGyBL+BGTg==
+releaseDate: '2026-09-08T01:30:37.616Z'

@@ -25,6 +25,8 @@ const DEFAULTS = {
 	user: null,
 	// 选中的模型 ID
 	selectedModelId: null,
+	// 用户选择"跳过"的版本号（该版本不再弹更新提示；强制更新不受此影响）
+	skippedVersion: null,
 };
 
 /** 加密 token：返回带前缀的 base64 字符串 */

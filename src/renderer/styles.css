@@ -485,6 +485,14 @@ code {
 .lang-switch.open .lang-switch-menu {
 	display: block;
 }
+/* 修复语言下拉被后续卡片遮挡：.card / .auth-card 的 backdrop-filter 会让每张卡片
+   成为独立层叠上下文，下拉菜单（z-index:100）被困在语言卡片内，后面的卡片后绘制
+   会盖住菜单。打开下拉时提升所在卡片的层级，让菜单压在后续卡片之上。 */
+.card:has(.lang-switch.open),
+.auth-card:has(.lang-switch.open) {
+	position: relative;
+	z-index: 30;
+}
 .lang-switch-item {
 	display: block;
 	width: 100%;
@@ -807,21 +815,6 @@ input.field::placeholder { color: var(--text-dim); }
 .skeleton-line { height: 14px; margin-bottom: 8px; border-radius: 4px; }
 .btn.loading { position: relative; color: transparent !important; }
 .btn.loading::after { content: ''; position: absolute; top: 50%; left: 50%; width: 14px; height: 14px; margin: -7px 0 0 -7px; border: 2px solid rgba(239,68,68,.25); border-top-color: #ef4444; border-radius: 50%; animation: spin .6s linear infinite; }
-
-/* ===== 更新提示横幅 ===== */
-.update-banner {
-	background: var(--bg-card);
-	border: 1px solid var(--border);
-	border-radius: var(--radius);
-	padding: 12px 16px;
-	margin-bottom: 14px;
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
-	gap: 12px;
-}
-.update-banner .ub-text { font-size: 13px; color: var(--text); }
-.update-banner .ub-text strong { color: var(--text); font-weight: 700; }
 
 /* ===== ANSI 终端颜色 ===== */
 .terminal .ansi-red { color: #dc2626; }
